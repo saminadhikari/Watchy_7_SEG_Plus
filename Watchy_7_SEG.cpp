@@ -391,8 +391,9 @@ static int roundTemp(double t){
 }
 
 void Watchy7SEG::refreshForecast(){
-    // Auto-refresh only in quiet hours (skip on reboots, button taps, Always-On mode, or low battery).
-    if(awakeLoopRunning || esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT0 ||
+    // Auto-refresh only in quiet hours (skip on reboots, button taps, Always-On mode, missing API key, or low battery).
+    if(awakeLoopRunning || settings.weatherAPIKey == "" ||
+       esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT0 ||
        !bleSleepAt(currentTime) || getBatteryVoltage() <= VBAT_SURVIVAL){
         return;
     }
@@ -409,10 +410,12 @@ void Watchy7SEG::refreshForecast(){
 }
 
 bool Watchy7SEG::fetchForecast(){
-    if(getBatteryVoltage() <= VBAT_SURVIVAL){
+    if(awakeLoopRunning || settings.weatherAPIKey == "" || getBatteryVoltage() <= VBAT_SURVIVAL){
         return false;
     }
     if(!connectWiFi()){
+        WiFi.mode(WIFI_OFF);
+        btStop();
         return false;
     }
 
