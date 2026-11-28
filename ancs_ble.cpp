@@ -7,6 +7,7 @@
 #include <BLERemoteService.h>
 #include <BLESecurity.h>
 #include <BLEServer.h>
+#include <esp_gap_ble_api.h>
 
 // ANCS service 7905F431-B5CE-4E99-A40F-4B1E122D00D0 as a 128-bit service
 // solicitation AD structure (length 17, type 0x15), bytes little-endian.
@@ -407,12 +408,24 @@ static void discoverAncs() {
   // Serial.println("ANCS: subscribed to notification source and data source");
 }
 
-void ancsBleStart() {
+bool ancsBleHasBond() {
+#if ANCS_PAIRING_ENABLED
+  return esp_ble_get_bond_device_num() > 0;
+#else
+  return true;
+#endif
+}
+
+bool ancsBleStart(bool requireBond) {
   Serial.begin(115200);
   // Serial.println("ANCS: starting");
   BLEDevice::init(ANCS_DEVICE_NAME);
 
 #if ANCS_PAIRING_ENABLED
+  if (requireBond && esp_ble_get_bond_device_num() <= 0) {
+    BLEDevice::deinit(false);
+    return false;
+  }
   BLESecurity *pSecurity = new BLESecurity();
   pSecurity->setPassKey(false);
   pSecurity->setCapability(ESP_IO_CAP_OUT);
@@ -436,6 +449,7 @@ void ancsBleStart() {
 
   advertising = true;
   adv->start();
+  return true;
 }
 
 void ancsBleStop() {

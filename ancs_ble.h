@@ -11,7 +11,8 @@ struct AncsCounts {
   uint16_t alerts;
 };
 
-void ancsBleStart();
+bool ancsBleStart(bool requireBond = false);
+bool ancsBleHasBond();
 void ancsBleStop();
 void ancsBleSleep();
 void ancsBleProcess();

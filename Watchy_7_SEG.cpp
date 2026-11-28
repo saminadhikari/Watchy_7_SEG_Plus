@@ -41,6 +41,7 @@ static bool bleSleepAt(const tmElements_t &t){
 
 // Deep-sleep BLE sync cycle: advertise for a short window every N minutes
 RTC_DATA_ATTR int bleCycleMinutes = 0;
+RTC_DATA_ATTR int8_t bleBonded = -1; // -1 = unknown, 0 = no paired phone, 1 = paired phone exists
 RTC_DATA_ATTR uint16_t bleCountCalls = 0;
 RTC_DATA_ATTR uint16_t bleCountMessages = 0;
 RTC_DATA_ATTR uint16_t bleCountAlerts = 0;
@@ -807,14 +808,22 @@ void Watchy7SEG::drawBleScreen(uint32_t passkey){
 
 // One sync window from deep sleep: advertise, hold any link for a few seconds, then sleep the radio
 void Watchy7SEG::runBleCycle(){
-    const unsigned long WINDOW_MS = 60000;
+    if (bleBonded == 0) {
+        return;
+    }
+    const unsigned long ADV_TIMEOUT_MS = 30000;
     const unsigned long LINKED_HOLD_MS = 8000;
+    const unsigned long LINKED_MAX_MS  = 15000;
 
-    ancsBleStart();
+    if (!ancsBleStart(true)) {
+        bleBonded = 0;
+        return;
+    }
+    bleBonded = 1;
     unsigned long started = millis();
     unsigned long linkedAt = 0;
     bool linked = false;
-    while (millis() - started < WINDOW_MS) {
+    while (!linked ? (millis() - started < ADV_TIMEOUT_MS) : (millis() - linkedAt < LINKED_MAX_MS)) {
         ancsBleProcess();
         if (ancsBleConnected()) {
             if (!linked) {
@@ -824,6 +833,8 @@ void Watchy7SEG::runBleCycle(){
             if (millis() - linkedAt >= LINKED_HOLD_MS && !ancsBleBusy()) {
                 break;
             }
+        } else if (linked) {
+            break;
         }
         delay(50);
     }
@@ -973,7 +984,8 @@ void Watchy7SEG::runAwake(){
         bleCountAlerts = finalCounts.alerts;
         previewCount = ancsBlePreview(previewItems, ANCS_PREVIEW_MAX);
     }
-    ancsBleStop();
+    bleBonded = ancsBleHasBond() ? 1 : 0;
+    ancsBleSleep();
     awakeLoopRunning = false;
     RTC.read(currentTime);
     showAwakeFace(false);
