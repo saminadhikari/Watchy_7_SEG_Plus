@@ -40,7 +40,7 @@ static bool bleSleepAt(const tmElements_t &t){
 }
 
 // Deep-sleep BLE sync cycle: advertise for a short window every N minutes
-RTC_DATA_ATTR int bleCycleMinutes = -1; // -1 triggers first sync on the first minute wake
+RTC_DATA_ATTR int bleCycleMinutes = 0;
 RTC_DATA_ATTR uint16_t bleCountCalls = 0;
 RTC_DATA_ATTR uint16_t bleCountMessages = 0;
 RTC_DATA_ATTR uint16_t bleCountAlerts = 0;
@@ -58,14 +58,12 @@ const float VBAT_SURVIVAL = 3.55f; // <= 3.55V: time-only survival mode (no Wi-F
 void Watchy7SEG::drawWatchFace(){
     display.fillScreen(darkMode ? GxEPD_BLACK : GxEPD_WHITE);
     display.setTextColor(darkMode ? GxEPD_WHITE : GxEPD_BLACK);
+    esp_sleep_wakeup_cause_t wakeupCause = esp_sleep_get_wakeup_cause();
     bool lowBatt = getBatteryVoltage() <= VBAT_SURVIVAL;
-    settings.vibrateOClock = !lowBatt && !bleSleepAt(currentTime);
-    if(!lowBatt && !awakeLoopRunning && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0){
-        bool firstSync = (bleCycleMinutes < 0);
-        if(!firstSync){
-            bleCycleMinutes++;
-        }
-        if((firstSync || bleCycleMinutes >= faceSettings.bleCycleIntervalMin) && !bleSleepAt(currentTime)){
+    settings.vibrateOClock = !lowBatt && (awakeLoopRunning || wakeupCause == ESP_SLEEP_WAKEUP_EXT0) && !bleSleepAt(currentTime);
+    if(!lowBatt && !awakeLoopRunning && faceSettings.bleCycleIntervalMin > 0 && wakeupCause == ESP_SLEEP_WAKEUP_EXT0){
+        bleCycleMinutes++;
+        if(bleCycleMinutes >= faceSettings.bleCycleIntervalMin && !bleSleepAt(currentTime)){
             bleCycleMinutes = 0;
             runBleCycle();
             if(getBatteryVoltage() <= VBAT_SURVIVAL){
@@ -392,8 +390,9 @@ static int roundTemp(double t){
 }
 
 void Watchy7SEG::refreshForecast(){
-    // Background refresh only in the night window, when Bluetooth is off. Button taps still fetch.
-    if(awakeLoopRunning || !bleSleepAt(currentTime) || getBatteryVoltage() <= VBAT_SURVIVAL){
+    // Auto-refresh only in quiet hours (skip on reboots, button taps, Always-On mode, or low battery).
+    if(awakeLoopRunning || esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT0 ||
+       !bleSleepAt(currentTime) || getBatteryVoltage() <= VBAT_SURVIVAL){
         return;
     }
     time_t now = makeTime(currentTime);
@@ -829,13 +828,16 @@ void Watchy7SEG::runBleCycle(){
         delay(50);
     }
 
-    AncsCounts counts;
-    ancsBleCounts(counts);
-    bool newCall = bleCountCalls == 0 && counts.calls > 0;
-    bleCountCalls = counts.calls;
-    bleCountMessages = counts.messages;
-    bleCountAlerts = counts.alerts;
-    previewCount = ancsBlePreview(previewItems, ANCS_PREVIEW_MAX);
+    bool newCall = false;
+    if (ancsBleConnected()) {
+        AncsCounts counts;
+        ancsBleCounts(counts);
+        newCall = counts.calls > bleCountCalls;
+        bleCountCalls = counts.calls;
+        bleCountMessages = counts.messages;
+        bleCountAlerts = counts.alerts;
+        previewCount = ancsBlePreview(previewItems, ANCS_PREVIEW_MAX);
+    }
 
     ancsBleSleep();
     if (newCall && getBatteryVoltage() > VBAT_SURVIVAL) {
@@ -963,6 +965,14 @@ void Watchy7SEG::runAwake(){
         delay(50);
     }
 
+    if (ancsBleConnected()) {
+        AncsCounts finalCounts;
+        ancsBleCounts(finalCounts);
+        bleCountCalls = finalCounts.calls;
+        bleCountMessages = finalCounts.messages;
+        bleCountAlerts = finalCounts.alerts;
+        previewCount = ancsBlePreview(previewItems, ANCS_PREVIEW_MAX);
+    }
     ancsBleStop();
     awakeLoopRunning = false;
     RTC.read(currentTime);
