@@ -53,11 +53,14 @@ const uint8_t BATTERY_SEGMENT_SPACING = 9;
 const uint8_t WEATHER_ICON_WIDTH = 48;
 const uint8_t WEATHER_ICON_HEIGHT = 32;
 
+const float VBAT_SURVIVAL = 3.55f; // <= 3.55V: time-only survival mode (no Wi-Fi, BLE, or vibration)
+
 void Watchy7SEG::drawWatchFace(){
     display.fillScreen(darkMode ? GxEPD_BLACK : GxEPD_WHITE);
     display.setTextColor(darkMode ? GxEPD_WHITE : GxEPD_BLACK);
-    settings.vibrateOClock = !bleSleepAt(currentTime);
-    if(!awakeLoopRunning && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0){
+    bool lowBatt = getBatteryVoltage() <= VBAT_SURVIVAL;
+    settings.vibrateOClock = !lowBatt && !bleSleepAt(currentTime);
+    if(!lowBatt && !awakeLoopRunning && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0){
         bool firstSync = (bleCycleMinutes < 0);
         if(!firstSync){
             bleCycleMinutes++;
@@ -65,6 +68,9 @@ void Watchy7SEG::drawWatchFace(){
         if((firstSync || bleCycleMinutes >= faceSettings.bleCycleIntervalMin) && !bleSleepAt(currentTime)){
             bleCycleMinutes = 0;
             runBleCycle();
+            if(getBatteryVoltage() <= VBAT_SURVIVAL){
+                settings.vibrateOClock = false;
+            }
         }
     }
     if(forecastOpen){
@@ -387,7 +393,7 @@ static int roundTemp(double t){
 
 void Watchy7SEG::refreshForecast(){
     // Background refresh only in the night window, when Bluetooth is off. Button taps still fetch.
-    if(awakeLoopRunning || !bleSleepAt(currentTime)){
+    if(awakeLoopRunning || !bleSleepAt(currentTime) || getBatteryVoltage() <= VBAT_SURVIVAL){
         return;
     }
     time_t now = makeTime(currentTime);
@@ -403,6 +409,9 @@ void Watchy7SEG::refreshForecast(){
 }
 
 bool Watchy7SEG::fetchForecast(){
+    if(getBatteryVoltage() <= VBAT_SURVIVAL){
+        return false;
+    }
     if(!connectWiFi()){
         return false;
     }
@@ -729,7 +738,12 @@ void Watchy7SEG::handleButtonPress() {
             delay(10);
         }
         if (digitalRead(DOWN_BTN_PIN) == HIGH) {
-            runAwake();
+            if (getBatteryVoltage() > VBAT_SURVIVAL) {
+                runAwake();
+            } else {
+                RTC.read(currentTime);
+                showWatchFace(false);
+            }
             return;
         }
         RTC.read(currentTime);
@@ -824,7 +838,7 @@ void Watchy7SEG::runBleCycle(){
     previewCount = ancsBlePreview(previewItems, ANCS_PREVIEW_MAX);
 
     ancsBleSleep();
-    if (newCall) {
+    if (newCall && getBatteryVoltage() > VBAT_SURVIVAL) {
         vibMotor(75, 4);
     }
 }
@@ -905,6 +919,9 @@ void Watchy7SEG::runAwake(){
             RTC.read(currentTime);
             if (currentTime.Minute != lastMinute) {
                 lastMinute = currentTime.Minute;
+                if (getBatteryVoltage() <= VBAT_SURVIVAL) {
+                    break;
+                }
                 redrawFace = true;
                 minuteTick = true;
                 if (currentTime.Minute == 0 && !bleSleepAt(currentTime) && settings.vibrateOClock) {
