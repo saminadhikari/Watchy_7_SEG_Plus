@@ -184,28 +184,12 @@ static void makeLabel(uint8_t category, const char *appId, char *out, size_t cap
 }
 
 static void finishFetch() {
-  char app[24] = "";
-  char title[41] = "";
-  char date[16] = "";
-  uint8_t category = 0;
   portENTER_CRITICAL(&itemsMux);
-  for (int i = 0; i < ANCS_MAX_ITEMS; i++) {
-    if (items[i].used && items[i].uid == fetchUid) {
-      category = items[i].category;
-      memcpy(app, items[i].app, sizeof(app));
-      memcpy(title, items[i].title, sizeof(title));
-      memcpy(date, items[i].date, sizeof(date));
-      break;
-    }
-  }
   fetchPending = false;
   respLen = 0;
   fetchOffset = 0;
   fetchAttrs = 0;
   portEXIT_CRITICAL(&itemsMux);
-  char label[13];
-  makeLabel(category, app, label, sizeof(label));
-  // Serial.printf("ANCS: attrs uid=%lu label=%s app=%s title=%s date=%s\n", (unsigned long)fetchUid, label, app, title, date);
 }
 
 // Response: CommandID (0), NotificationUID (4), then per attribute: ID (1), Length (2, LE), Value
@@ -290,19 +274,16 @@ static void sendNextFetch() {
   fetchesSent++;
   fetchPending = true;
   if (!controlPoint->writeValue(request, sizeof(request), true)) {
-    // Serial.println("ANCS: attrs write failed");
     finishFetch();
   }
 }
 
 class AncsSecurityCallbacks : public BLESecurityCallbacks {
   void onPassKeyNotify(uint32_t pass_key) {
-    // Serial.printf("ANCS: passkey %06lu\n", (unsigned long)pass_key);
     passkey = pass_key;
   }
 
   void onAuthenticationComplete(esp_ble_auth_cmpl_t desc) {
-    // Serial.printf("ANCS: authentication %s\n", desc.success ? "successful" : "failed");
     passkey = 0;
     if (desc.success && linked && !authenticated) {
       authenticated = true;
@@ -312,15 +293,15 @@ class AncsSecurityCallbacks : public BLESecurityCallbacks {
 };
 
 class AncsServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer *pServer) {
-    // Serial.println("ANCS: connected");
-    linked = true;
-  }
-
   void onConnect(BLEServer *pServer, esp_ble_gatts_cb_param_t *param) {
+    linked = true;
     clearItems();
     peerAddress = BLEAddress(param->connect.remote_bda);
+#if ANCS_PAIRING_ENABLED
+    esp_ble_set_encryption(param->connect.remote_bda, ESP_BLE_SEC_ENCRYPT_MITM);
+#else
     discoveryPending = true;
+#endif
   }
 
   void onDisconnect(BLEServer *pServer) {
@@ -332,23 +313,12 @@ class AncsServerCallbacks : public BLEServerCallbacks {
       BLEDevice::getAdvertising()->start();
     }
   }
-
-  void onDisconnect(BLEServer *pServer, esp_ble_gatts_cb_param_t *param) {
-    // Serial.printf("ANCS: disconnected, reason %d\n", param->disconnect.reason);
-  }
 };
-
-static BLERemoteCharacteristic *findCharacteristic(BLERemoteService *service, const char *name, const char *uuid) {
-  BLERemoteCharacteristic *characteristic = service->getCharacteristic(uuid);
-  // Serial.printf("ANCS: %s %s\n", name, characteristic ? "found" : "NOT FOUND");
-  return characteristic;
-}
 
 static void onNotificationSource(BLERemoteCharacteristic *characteristic, uint8_t *data, size_t length, bool isNotify) {
   if (length < 8) {
     return;
   }
-  static const char *eventNames[] = {"added", "modified", "removed"};
   uint8_t eventId = data[0];
   uint8_t flags = data[1];
   uint8_t category = data[2];
@@ -360,7 +330,6 @@ static void onNotificationSource(BLERemoteCharacteristic *characteristic, uint8_
   } else if (eventId == ANCS_EVENT_REMOVED) {
     dequeueFetch(uid);
   }
-  // Serial.printf("ANCS: event %s uid=%lu category=%u count=%u flags=0x%02X\n", eventId < 3 ? eventNames[eventId] : "unknown", (unsigned long)uid, category, categoryCount, flags);
 }
 
 static void onDataSource(BLERemoteCharacteristic *characteristic, uint8_t *data, size_t length, bool isNotify) {
@@ -374,38 +343,30 @@ static void onDataSource(BLERemoteCharacteristic *characteristic, uint8_t *data,
       fetchOffset = 0;
     }
   }
-  // Serial.printf("ANCS: data source %u bytes\n", (unsigned)length);
 }
 
 static void discoverAncs() {
   if (!ancsClient) {
     ancsClient = BLEDevice::createClient();
   }
-  if (ancsClient->isConnected()) {
-    ancsClient->disconnect();
-  }
-  if (!ancsClient->connect(peerAddress, 0xFF, 5000)) {
-    // Serial.println("ANCS: GATT client connect failed");
+  if (!ancsClient->isConnected() && !ancsClient->connect(peerAddress, 0xFF, 5000)) {
     return;
   }
-  // Serial.println("ANCS: GATT client connected");
 
   BLERemoteService *service = ancsClient->getService(ANCS_SERVICE_UUID);
   if (!service) {
-    // Serial.println("ANCS: service NOT FOUND");
     return;
   }
-  // Serial.println("ANCS: service found");
-  BLERemoteCharacteristic *notificationSource = findCharacteristic(service, "notification source", ANCS_NOTIFICATION_SOURCE_UUID);
-  controlPoint = findCharacteristic(service, "control point", ANCS_CONTROL_POINT_UUID);
-  BLERemoteCharacteristic *dataSource = findCharacteristic(service, "data source", ANCS_DATA_SOURCE_UUID);
-  if (!notificationSource || !dataSource) {
+  BLERemoteCharacteristic *notificationSource = service->getCharacteristic(ANCS_NOTIFICATION_SOURCE_UUID);
+  BLERemoteCharacteristic *cp = service->getCharacteristic(ANCS_CONTROL_POINT_UUID);
+  BLERemoteCharacteristic *dataSource = service->getCharacteristic(ANCS_DATA_SOURCE_UUID);
+  if (!notificationSource || !cp || !dataSource) {
     return;
   }
 
-  notificationSource->registerForNotify(onNotificationSource, true);
   dataSource->registerForNotify(onDataSource, true);
-  // Serial.println("ANCS: subscribed to notification source and data source");
+  notificationSource->registerForNotify(onNotificationSource, true);
+  controlPoint = cp;
 }
 
 bool ancsBleHasBond() {
@@ -417,8 +378,6 @@ bool ancsBleHasBond() {
 }
 
 bool ancsBleStart(bool requireBond) {
-  Serial.begin(115200);
-  // Serial.println("ANCS: starting");
   BLEDevice::init(ANCS_DEVICE_NAME);
 
 #if ANCS_PAIRING_ENABLED
@@ -452,15 +411,6 @@ bool ancsBleStart(bool requireBond) {
   return true;
 }
 
-void ancsBleStop() {
-  advertising = false;
-  linked = false;
-  passkey = 0;
-  discoveryPending = false;
-  clearItems();
-  BLEDevice::getAdvertising()->stop();
-}
-
 void ancsBleSleep() {
   advertising = false;
   linked = false;
@@ -477,13 +427,14 @@ void ancsBleProcess() {
     discoverAncs();
   }
   if (fetchPending && millis() - fetchStartedMs > ANCS_FETCH_TIMEOUT_MS) {
-    // Serial.printf("ANCS: attrs timeout uid=%lu\n", (unsigned long)fetchUid);
     finishFetch();
   }
   sendNextFetch();
 }
 
 bool ancsBleConnected() { return linked; }
+
+bool ancsBleSubscribed() { return linked && controlPoint != nullptr; }
 
 bool ancsBleBusy() {
   return controlPoint != nullptr && (fetchPending || (fetchCount > 0 && fetchesSent < ANCS_FETCH_MAX));

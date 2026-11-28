@@ -814,9 +814,9 @@ void Watchy7SEG::runBleCycle(){
     if (bleBonded == 0) {
         return;
     }
-    const unsigned long ADV_TIMEOUT_MS = 30000;
-    const unsigned long LINKED_HOLD_MS = 8000;
-    const unsigned long LINKED_MAX_MS  = 15000;
+    const unsigned long ADV_TIMEOUT_MS     = 30000;
+    const unsigned long SUBSCRIBED_HOLD_MS = 5000;
+    const unsigned long LINKED_MAX_MS      = 15000;
 
     if (!ancsBleStart(true)) {
         bleBonded = 0;
@@ -825,25 +825,28 @@ void Watchy7SEG::runBleCycle(){
     bleBonded = 1;
     unsigned long started = millis();
     unsigned long linkedAt = 0;
-    bool linked = false;
-    while (!linked ? (millis() - started < ADV_TIMEOUT_MS) : (millis() - linkedAt < LINKED_MAX_MS)) {
+    unsigned long subscribedAt = 0;
+    while (!linkedAt ? (millis() - started < ADV_TIMEOUT_MS) : (millis() - linkedAt < LINKED_MAX_MS)) {
         ancsBleProcess();
         if (ancsBleConnected()) {
-            if (!linked) {
-                linked = true;
+            if (!linkedAt) {
                 linkedAt = millis();
             }
-            if (millis() - linkedAt >= LINKED_HOLD_MS && !ancsBleBusy()) {
-                break;
+            if (ancsBleSubscribed()) {
+                if (!subscribedAt) {
+                    subscribedAt = millis();
+                } else if (millis() - subscribedAt >= SUBSCRIBED_HOLD_MS && !ancsBleBusy()) {
+                    break;
+                }
             }
-        } else if (linked) {
+        } else if (linkedAt) {
             break;
         }
         delay(50);
     }
 
     bool newCall = false;
-    if (ancsBleConnected()) {
+    if (ancsBleSubscribed()) {
         AncsCounts counts;
         ancsBleCounts(counts);
         newCall = counts.calls > bleCountCalls;
@@ -979,7 +982,7 @@ void Watchy7SEG::runAwake(){
         delay(50);
     }
 
-    if (ancsBleConnected()) {
+    if (ancsBleSubscribed()) {
         AncsCounts finalCounts;
         ancsBleCounts(finalCounts);
         bleCountCalls = finalCounts.calls;

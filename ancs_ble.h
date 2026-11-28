@@ -13,10 +13,10 @@ struct AncsCounts {
 
 bool ancsBleStart(bool requireBond = false);
 bool ancsBleHasBond();
-void ancsBleStop();
 void ancsBleSleep();
 void ancsBleProcess();
 bool ancsBleConnected();
+bool ancsBleSubscribed();
 uint32_t ancsBlePasskey();
 void ancsBleCounts(AncsCounts &counts);
 bool ancsBleBusy();
