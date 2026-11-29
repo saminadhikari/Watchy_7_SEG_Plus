@@ -61,14 +61,25 @@ void Watchy7SEG::drawWatchFace(){
     display.setTextColor(darkMode ? GxEPD_WHITE : GxEPD_BLACK);
     esp_sleep_wakeup_cause_t wakeupCause = esp_sleep_get_wakeup_cause();
     bool lowBatt = getBatteryVoltage() <= VBAT_SURVIVAL;
-    settings.vibrateOClock = !lowBatt && (awakeLoopRunning || wakeupCause == ESP_SLEEP_WAKEUP_EXT0) && !bleSleepAt(currentTime);
+    bool quietHours = !awakeLoopRunning && bleSleepAt(currentTime);
+    if(lowBatt || quietHours){
+        bleCountCalls = 0;
+        bleCountMessages = 0;
+        bleCountAlerts = 0;
+        previewCount = 0;
+    }
+    settings.vibrateOClock = !lowBatt && (awakeLoopRunning || wakeupCause == ESP_SLEEP_WAKEUP_EXT0) && !quietHours;
     if(!lowBatt && !awakeLoopRunning && faceSettings.bleCycleIntervalMin > 0 && wakeupCause == ESP_SLEEP_WAKEUP_EXT0){
         bleCycleMinutes++;
-        if(bleCycleMinutes >= faceSettings.bleCycleIntervalMin && !bleSleepAt(currentTime)){
+        if(bleCycleMinutes >= faceSettings.bleCycleIntervalMin && !quietHours){
             bleCycleMinutes = 0;
             runBleCycle();
             if(getBatteryVoltage() <= VBAT_SURVIVAL){
                 settings.vibrateOClock = false;
+                bleCountCalls = 0;
+                bleCountMessages = 0;
+                bleCountAlerts = 0;
+                previewCount = 0;
             }
         }
     }
@@ -193,11 +204,12 @@ void Watchy7SEG::drawPreview(){
 
 void Watchy7SEG::drawAlerts(){
     uint16_t color = darkMode ? GxEPD_WHITE : GxEPD_BLACK;
-    if(!awakeLoopRunning && bleSleepAt(currentTime)){
+    bool lowBatt = getBatteryVoltage() <= VBAT_SURVIVAL;
+    if(lowBatt || (!awakeLoopRunning && bleSleepAt(currentTime))){
         display.setFont(&Seven_Segment10pt7b);
         display.setTextColor(color);
         display.setCursor(5, 150);
-        display.print("Zzz...");
+        display.print(lowBatt ? "ECO" : "Zzz...");
         return;
     }
     AncsCounts counts = {bleCountCalls, bleCountMessages, bleCountAlerts};
